@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>容積與退縮包絡 Zoning Envelope</title>
+<style>
+:root{--bg:#0d1117;--card:#161b22;--line:#2a3340;--txt:#e6edf3;--mut:#8b98a5;--acc:#d2a8ff;--acc2:#58a6ff;--good:#3fb950}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;line-height:1.55}
+header{padding:20px 16px 4px;max-width:1080px;margin:auto}h1{margin:0;font-size:1.55rem}h1 .en{color:var(--acc);font-size:1rem;font-weight:600}
+.sub{color:var(--mut);margin:6px 0 0;font-size:.92rem}
+main{max-width:1080px;margin:auto;padding:14px 16px 24px;display:grid;gap:14px}
+@media(min-width:860px){main{grid-template-columns:1fr 340px}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
+canvas{width:100%;height:auto;display:block;background:#0a0e14;border-radius:10px;touch-action:none;cursor:grab}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+button{background:#21262d;color:var(--txt);border:1px solid var(--line);border-radius:999px;padding:7px 13px;font-size:.88rem;cursor:pointer}
+button.on{background:var(--acc);color:#1c1030;border-color:var(--acc);font-weight:700}
+label{display:block;font-size:.87rem;color:var(--mut);margin:11px 0 2px}
+label b{color:var(--txt);float:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc)}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.stat{background:#0d1117;border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.stat .k{font-size:.74rem;color:var(--mut)}.stat .v{font-size:1.08rem;font-weight:700;font-variant-numeric:tabular-nums}
+.stat .v small{font-size:.7rem;color:var(--mut);font-weight:400}
+.note{font-size:.85rem;color:var(--mut)}code{color:var(--acc2)}
+.warn{background:#2a2118;border:1px solid #6e5622;border-radius:10px;padding:9px 12px;font-size:.85rem;color:#e8c97a}
+footer{max-width:1080px;margin:auto;padding:0 16px 28px;color:var(--mut);font-size:.8rem}
+</style>
+</head>
+<body>
+<header>
+<h1>容積與退縮包絡 <span class="en">Zoning Envelope</span></h1>
+<p class="sub">把建蔽率、容積率、高度限制、四面退縮與日照／採光斜面（solar plane）全部化為 3D 體素（voxel）約束取交集，求出可建包絡，再在包絡內搜尋容積用滿的最佳量體（massing）。拖曳畫布旋轉。</p>
+</header>
+<main>
+<section class="card">
+<canvas id="cv" width="720" height="540" aria-label="可建包絡與最佳量體 3D 圖"></canvas>
+<div class="row" id="presets"></div>
+<p class="warn">⚠️ 下方分區數值為<strong>示意／非官方</strong>：台灣各都市計畫之建蔽率、容積率、退縮與高度規定依縣市與計畫書而異，本頁數值僅供教學理解量級，實際開發須查核土地使用分區證明與建築技術規則。</p>
+<p class="note">算法：基地切成 1 m × 1 m 柱體，每柱允許高度 = min(高度限制, 前方日照斜面, 後方鄰地斜面, 高層退縮階梯)；退縮與建蔽率決定可建足跡。量體搜尋在「額外內縮 × 樓層數 × 前後位置」參數空間枚舉，以總樓地板面積（受容積上限截斷）為目標、緊湊度為次要評分。</p>
+</section>
+<aside class="card">
+<label>基地寬（臨路，m）<b id="v-lotW">30</b></label>
+<input type="range" id="lotW" min="14" max="60" step="2" value="30">
+<label>基地深（m）<b id="v-lotD">24</b></label>
+<input type="range" id="lotD" min="12" max="50" step="2" value="24">
+<label>建蔽率（%）<b id="v-cov">60</b></label>
+<input type="range" id="cov" min="20" max="90" step="5" value="60">
+<label>容積率 FAR（%）<b id="v-far">225</b></label>
+<input type="range" id="far" min="50" max="800" step="25" value="225">
+<label>高度限制（m）<b id="v-hmax">45</b></label>
+<input type="range" id="hmax" min="9" max="90" step="3" value="45">
+<label>前方退縮（臨路，m）<b id="v-setF">4</b></label>
+<input type="range" id="setF" min="0" max="12" step="1" value="4">
+<label>後方／側面退縮（m）<b id="v-setB">3</b></label>
+<input type="range" id="setB" min="0" max="10" step="1" value="3">
+<label>日照斜面角度（°，越小越嚴）<b id="v-solar">55</b></label>
+<input type="range" id="solar" min="25" max="85" step="5" value="55">
+<div class="stats">
+<div class="stat"><div class="k">基地面積</div><div class="v" id="s-lot">–</div></div>
+<div class="stat"><div class="k">可建足跡（退縮+建蔽）</div><div class="v" id="s-foot">–</div></div>
+<div class="stat"><div class="k">包絡體積（體素交集）</div><div class="v" id="s-vol">–</div></div>
+<div class="stat"><div class="k">容積上限樓地板</div><div class="v" id="s-farcap">–</div></div>
+<div class="stat"><div class="k">最佳量體</div><div class="v" id="s-mass">–</div></div>
+<div class="stat"><div class="k">達成樓地板／實際容積率</div><div class="v" id="s-gfa">–</div></div>
+<div class="stat"><div class="k">實際建蔽率</div><div class="v" id="s-cov">–</div></div>
+<div class="stat"><div class="k">限制因素</div><div class="v" id="s-bind">–</div></div>
+</div>
+<p class="note">觀察：容積率低時「容積」先卡住、包絡用不完；容積率高但日照斜面嚴時，包絡形狀（斜切）成為上限。拉大退縮看足跡與包絡如何縮小。</p>
+</aside>
+</main>
+<footer>免責聲明：本頁所有分區數值均為示意／非官方教學值，未含容積獎勵、容積移轉、停車、消防、結構與各縣市自治條例，不得作為開發評估或建築設計依據。Disclaimer: illustrative values only, not official zoning.</footer>
+<script>
+(function(){
+"use strict";
+var FLOOR_H=3.2;
+// 示意/非官方 presets (order-of-magnitude teaching values only)
+var PRESETS=[
+ {id:"res",name:"住宅區（示意）",cov:60,far:225,hmax:45,setF:4,setB:3,solar:55},
+ {id:"com",name:"商業區（示意）",cov:80,far:630,hmax:75,setF:3,setB:2,solar:65},
+ {id:"ind",name:"工業區（示意）",cov:70,far:210,hmax:36,setF:6,setB:4,solar:60},
+ {id:"low",name:"低密度住宅（示意）",cov:40,far:120,hmax:18,setF:6,setB:4,solar:45}
+];
+function defaults(o){
+  o=o||{};
+  return{lotW:o.lotW||30,lotD:o.lotD||24,cov:o.cov==null?60:o.cov,far:o.far==null?225:o.far,
+    hmax:o.hmax||45,setF:o.setF==null?4:o.setF,setB:o.setB==null?3:o.setB,
+    solar:o.solar==null?55:o.solar,voxel:o.voxel||1};
+}
+// Footprint after setbacks, shrunk uniformly if coverage cap binds.
+function footprint(o){
+  o=defaults(o);
+  var w=Math.max(0,o.lotW-2*o.setB), d=Math.max(0,o.lotD-o.setF-o.setB);
+  var lotArea=o.lotW*o.lotD, cap=o.cov/100*lotArea, extra=0;
+  if(w*d>cap&&w>0&&d>0){
+    // solve (w-2e)(d-2e)=cap
+    var A=4,B=-2*(w+d),C=w*d-cap;
+    var disc=Math.max(0,B*B-4*A*C);
+    extra=Math.max(0,(-B-Math.sqrt(disc))/(2*A));
+    w=Math.max(0,w-2*extra);d=Math.max(0,d-2*extra);
+  }
+  return{w:w,d:d,area:w*d,extraInset:extra,lotArea:lotArea,coverageCap:cap,
+    x0:o.setB+extra,y0:o.setF+extra}; // y measured from front (road) edge
+}
+// Allowed height at plan position (x from left, y from front road edge).
+function heightAt(o,x,y){
+  o=defaults(o);
+  var fp=footprint(o);
+  if(x<fp.x0||x>fp.x0+fp.w||y<fp.y0||y>fp.y0+fp.d)return 0;
+  var tan=Math.tan(o.solar*Math.PI/180);
+  var frontPlane=3+tan*(y+8);                // daylight plane from across the street (8 m road)
+  var rearPlane=3+tan*(o.lotD-y+3);          // neighbour daylight plane (3 m neighbour setback)
+  var h=Math.min(o.hmax,frontPlane,rearPlane);
+  // upper-storey stepback: above 15 m, extra 3 m inset from front/rear edges
+  if(h>15&&(y<fp.y0+3||y>fp.y0+fp.d-3))h=15;
+  return Math.max(0,h);
+}
+// Voxel intersection: columns of voxel x voxel, height floored to whole voxels.
+function computeEnvelope(o){
+  o=defaults(o);
+  var fp=footprint(o),v=o.voxel;
+  var cols=Math.floor(o.lotW/v),rows=Math.floor(o.lotD/v);
+  var heights=[],volume=0,maxH=0,buildableCols=0;
+  for(var j=0;j<rows;j++){var row=[];
+    for(var i=0;i<cols;i++){
+      var h=heightAt(o,(i+0.5)*v,(j+0.5)*v);
+      var hv=Math.floor(h/v)*v;
+      row.push(hv);volume+=hv*v*v;
+      if(hv>maxH)maxH=hv;
+      if(hv>0)buildableCols++;
+    }heights.push(row);}
+  var farCap=o.far/100*fp.lotArea;
+  // envelope GFA: sum over floor plates that fit under column heights
+  var envGFA=0,maxFloors=Math.floor(maxH/FLOOR_H);
+  for(var f=1;f<=maxFloors;f++){
+    var cnt=0;
+    for(var j2=0;j2<rows;j2++)for(var i2=0;i2<cols;i2++)
+      if(heights[j2][i2]>=f*FLOOR_H)cnt++;
+    envGFA+=cnt*v*v;
+  }
+  return{opts:o,footprint:fp,lotArea:fp.lotArea,farCapGFA:farCap,volume:volume,
+    maxHeight:maxH,heights:heights,cols:cols,rows:rows,voxel:v,
+    buildableArea:buildableCols*v*v,envelopeGFA:envGFA,
+    binding:envGFA<farCap?"包絡（退縮/日照/高度）":"容積率 FAR"};
+}
+// Search parametric massings (extra inset, floors, front-back shift) inside envelope.
+function fitMassing(o){
+  o=defaults(o);
+  var env=computeEnvelope(o),fp=env.footprint,best=null;
+  function plateArea(w,d,y0,floors){
+    // floor plate must sit where envelope height allows that many floors;
+    // approximate by sampling the plate on the voxel grid
+    var x0=(o.lotW-w)/2,need=floors*FLOOR_H,ok=0,tot=0;
+    for(var y=y0+0.5;y<y0+d;y+=1)for(var x=x0+0.5;x<x0+w;x+=1){
+      tot++;if(heightAt(o,x,y)>=need)ok++;
+    }
+    return tot?{frac:ok/tot,area:w*d*(ok/tot)}:{frac:0,area:0};
+  }
+  for(var inset=0;inset<=Math.min(fp.w,fp.d)/2-1;inset+=1){
+    var w=fp.w-2*inset,d=fp.d-2*inset;
+    if(w<4||d<4)break;
+    for(var shift=-2;shift<=2;shift+=2){
+      var y0=fp.y0+inset+shift;
+      if(y0<fp.y0||y0+d>fp.y0+fp.d)continue;
+      var maxF=Math.floor(o.hmax/FLOOR_H);
+      for(var floors=1;floors<=maxF;floors++){
+        var plate=plateArea(w,d,y0,floors);
+        if(plate.frac<0.98)continue; // massing must fit inside envelope
+        var gfa=Math.min(w*d*floors,env.farCapGFA);
+        // prefer using FAR fully, then compactness (less footprint per GFA)
+        var score=gfa-0.02*(w*d);
+        if(!best||score>best.score){
+          best={w:w,d:d,y0:y0,x0:(o.lotW-w)/2,floors:floors,height:floors*FLOOR_H,
+            plate:w*d,gfa:gfa,score:score,inset:inset};
+        }
+      }
+    }
+  }
+  if(!best)best={w:0,d:0,y0:fp.y0,x0:fp.x0,floors:0,height:0,plate:0,gfa:0,score:0,inset:0};
+  best.actualFAR=env.lotArea?best.gfa/env.lotArea*100:0;
+  best.actualCoverage=env.lotArea?best.plate/env.lotArea*100:0;
+  best.farUtilisation=env.farCapGFA?best.gfa/env.farCapGFA:0;
+  best.envelope=env;
+  return best;
+}
+// ---- UI ----
+var az=0.65,el=0.6,current=null;
+function optsFromUI(){
+  function v(id,d){var e=document.getElementById(id);return e?parseFloat(e.value):d;}
+  return{lotW:v("lotW",30),lotD:v("lotD",24),cov:v("cov",60),far:v("far",225),
+    hmax:v("hmax",45),setF:v("setF",4),setB:v("setB",3),solar:v("solar",55)};
+}
+function fmt(n){return Math.round(n).toLocaleString("en-US");}
+function update(){
+  var o=optsFromUI(),best=fitMassing(o),env=best.envelope;
+  current={opts:o,best:best,env:env};
+  function set(id,t){var e=document.getElementById(id);if(e)e.textContent=t;}
+  set("s-lot",fmt(env.lotArea)+" m²");
+  set("s-foot",fmt(env.footprint.area)+" m²");
+  set("s-vol",fmt(env.volume)+" m³");
+  set("s-farcap",fmt(env.farCapGFA)+" m²");
+  set("s-mass",best.floors+" 層 · "+best.height.toFixed(1)+" m");
+  set("s-gfa",fmt(best.gfa)+" m² · "+best.actualFAR.toFixed(0)+"%");
+  set("s-cov",best.actualCoverage.toFixed(1)+"%");
+  set("s-bind",env.binding);
+  draw();
+}
+function draw(){
+  var cv=document.getElementById("cv");if(!cv||!cv.getContext)return;
+  var ctx;try{ctx=cv.getContext("2d");}catch(e){return;}if(!ctx||!current)return;
+  var o=current.opts,best=current.best,env=current.env;
+  var W=cv.width,H=cv.height;ctx.clearRect(0,0,W,H);
+  var ca=Math.cos(az),sa=Math.sin(az),ce=Math.cos(el),se=Math.sin(el);
+  var scale=Math.min(W,H)/Math.max(o.lotW,o.lotD,o.hmax*0.9)*1.15;
+  function proj(x,y,z){
+    var px=x-o.lotW/2,py=y-o.lotD/2;
+    var rx=px*ca-py*sa,ry=px*sa+py*ca;
+    return[W/2+rx*scale,H*0.78+(ry*se-z*ce)*scale,ry*ce+z*se];
+  }
+  function poly(pts,fill,stroke){
+    ctx.beginPath();pts.forEach(function(p,i){if(i===0)ctx.moveTo(p[0],p[1]);else ctx.lineTo(p[0],p[1]);});
+    ctx.closePath();if(fill){ctx.fillStyle=fill;ctx.fill();}
+    if(stroke){ctx.strokeStyle=stroke;ctx.stroke();}
+  }
+  // lot slab + road
+  poly([proj(0,0,0),proj(o.lotW,0,0),proj(o.lotW,o.lotD,0),proj(0,o.lotD,0)],"#1a2230","#3a4658");
+  ctx.fillStyle="#8b98a5";ctx.font="13px system-ui";
+  var rp=proj(o.lotW/2,-1.5,0);ctx.fillText("道路（前方）",rp[0]-30,rp[1]+16);
+  // envelope columns (translucent), painter-sorted
+  var cols=[];
+  for(var j=0;j<env.rows;j++)for(var i=0;i<env.cols;i++){
+    var h=env.heights[j][i];if(h<=0)continue;
+    cols.push({i:i,j:j,h:h,depth:proj(i+0.5,j+0.5,0)[2]});
+  }
+  cols.sort(function(a,b){return a.depth-b.depth;});
+  cols.forEach(function(c){
+    var x=c.i,y=c.j;
+    poly([proj(x,y,c.h),proj(x+1,y,c.h),proj(x+1,y+1,c.h),proj(x,y+1,c.h)],
+      "rgba(88,166,255,0.16)","rgba(88,166,255,0.25)");
+    poly([proj(x,y+1,0),proj(x+1,y+1,0),proj(x+1,y+1,c.h),proj(x,y+1,c.h)],
+      "rgba(88,166,255,0.07)",null);
+  });
+  // best massing solid box with floor lines
+  if(best.floors>0){
+    var x0=best.x0,y0=best.y0,x1=x0+best.w,y1=y0+best.d,hh=best.height;
+    poly([proj(x0,y1,0),proj(x1,y1,0),proj(x1,y1,hh),proj(x0,y1,hh)],"rgba(210,168,255,0.55)","#d2a8ff");
+    poly([proj(x1,y0,0),proj(x1,y1,0),proj(x1,y1,hh),proj(x1,y0,hh)],"rgba(210,168,255,0.38)","#d2a8ff");
+    poly([proj(x0,y0,hh),proj(x1,y0,hh),proj(x1,y1,hh),proj(x0,y1,hh)],"rgba(210,168,255,0.75)","#d2a8ff");
+    ctx.strokeStyle="rgba(20,10,40,0.35)";
+    for(var f=1;f<best.floors;f++){
+      var z=f*FLOOR_H,a=proj(x0,y1,z),b=proj(x1,y1,z);
+      ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke();
+    }
+  }
+  ctx.fillStyle="#e6edf3";ctx.font="14px system-ui";
+  ctx.fillText("藍色半透明 = 可建包絡（體素交集）· 紫色 = 最佳量體 "+best.floors+" 層",12,20);
+  ctx.fillStyle="#8b98a5";ctx.font="12px system-ui";
+  ctx.fillText("分區數值為示意／非官方",12,40);
+}
+function bind(){
+  var pr=document.getElementById("presets");
+  if(pr){PRESETS.forEach(function(p){
+    var b=document.createElement("button");b.textContent=p.name;b.setAttribute("data-p",p.id);
+    b.addEventListener("click",function(){
+      Array.prototype.forEach.call(pr.querySelectorAll("button"),function(x){x.classList.toggle("on",x===b);});
+      ["cov","far","hmax","setF","setB","solar"].forEach(function(k){
+        var e=document.getElementById(k);if(e)e.value=p[k];
+        var l=document.getElementById("v-"+k);if(l)l.textContent=p[k];
+      });
+      update();
+    });
+    pr.appendChild(b);
+  });}
+  ["lotW","lotD","cov","far","hmax","setF","setB","solar"].forEach(function(id){
+    var e=document.getElementById(id);if(!e)return;
+    e.addEventListener("input",function(){var l=document.getElementById("v-"+id);
+      if(l)l.textContent=e.value;update();});
+  });
+  var cv=document.getElementById("cv"),drag=null;
+  if(cv){cv.addEventListener("pointerdown",function(e){drag=[e.clientX,e.clientY];});
+    cv.addEventListener("pointermove",function(e){if(!drag)return;
+      az+=(e.clientX-drag[0])*0.01;el=Math.max(0.15,Math.min(1.3,el+(e.clientY-drag[1])*0.01));
+      drag=[e.clientX,e.clientY];draw();});
+    cv.addEventListener("pointerup",function(){drag=null;});}
+}
+bind();update();
+window.__app={computeEnvelope:computeEnvelope,fitMassing:fitMassing,footprint:footprint,
+  heightAt:heightAt,PRESETS:PRESETS,FLOOR_H:FLOOR_H,
+  state:function(){return current;},update:update};
+})();
+</script>
+</body>
+</html>
